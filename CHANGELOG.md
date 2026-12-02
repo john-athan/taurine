@@ -6,6 +6,11 @@ All notable changes to this project are documented here. Format loosely follows
 
 ## [Unreleased]
 
+## [1.7.6] - 2026-12-02
+
+### Changed
+- Make load-sensitive tests tolerate a busy machine
+
 ## [1.7.5] - 2026-11-24
 
 ### Changed
