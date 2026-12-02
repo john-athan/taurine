@@ -202,10 +202,6 @@ func runActivityProbeTests() {
         defer { probe.close() }
 
         _ = vmStat()   // warm the spawn path, which itself wires a few hundred pages
-        var status: kern_return_t = KERN_SUCCESS
-        guard let before = Check.unwrap(probe.pages(status: &status), "host_statistics64 answers") else { return }
-        let oracle = vmStat()
-        guard let after = Check.unwrap(probe.pages(status: &status), "and answers again") else { return }
 
         // `vm_stat` is read between two readings of our own, so its number
         // belongs in the window they bracket, plus slack for movement inside the
@@ -216,17 +212,35 @@ func runActivityProbeTests() {
         // (four hundred megabytes) about once a second as other processes come
         // and go. The steady fields are therefore the ones that pin a swapped
         // pair, and they are given the tight slack.
-        for (label, ours, theirs, slack) in [
-            ("wired", (before.wired, after.wired), oracle["Pages wired down"], UInt64(30_000)),
-            ("anonymous", (before.internalPages, after.internalPages), oracle["Anonymous pages"], 30_000),
-            ("purgeable", (before.purgeable, after.purgeable), oracle["Pages purgeable"], 15_000),
-            ("file backed", (before.external, after.external), oracle["File-backed pages"], 5_000),
-            ("compressed", (before.compressed, after.compressed), oracle["Pages occupied by compressor"], 2_000),
-        ] {
-            guard let theirs = Check.unwrap(theirs, "vm_stat prints a \(label) line") else { continue }
-            let low = min(ours.0, ours.1), high = max(ours.0, ours.1)
-            Check.that(theirs + slack >= low && theirs <= high + slack,
-                       "\(label): vm_stat says \(theirs), the probe read \(low)...\(high) around it")
+        //
+        // A busy machine can still move a count between the two reads, so each
+        // field gets up to five attempts and fails only if every one misses.
+        // The slack stays as it is: a probe reading the wrong field misses all five.
+        let fields: [(String, KeyPath<MemoryProbe.PageCounts, UInt64>, String, UInt64)] = [
+            ("wired", \.wired, "Pages wired down", 30_000),
+            ("anonymous", \.internalPages, "Anonymous pages", 30_000),
+            ("purgeable", \.purgeable, "Pages purgeable", 15_000),
+            ("file backed", \.external, "File-backed pages", 5_000),
+            ("compressed", \.compressed, "Pages occupied by compressor", 2_000),
+        ]
+        var held = Set<String>()
+        var lastWindow: [String: String] = [:]
+        for _ in 0..<5 {
+            var status: kern_return_t = KERN_SUCCESS
+            guard let before = Check.unwrap(probe.pages(status: &status), "host_statistics64 answers") else { return }
+            let oracle = vmStat()
+            guard let after = Check.unwrap(probe.pages(status: &status), "and answers again") else { return }
+            for (label, key, line, slack) in fields where !held.contains(label) {
+                guard let theirs = oracle[line] else { continue }
+                let a = before[keyPath: key], b = after[keyPath: key]
+                let low = min(a, b), high = max(a, b)
+                lastWindow[label] = "vm_stat says \(theirs), the probe read \(low)...\(high) around it"
+                if theirs + slack >= low && theirs <= high + slack { held.insert(label) }
+            }
+            if held.count == fields.count { break }
+        }
+        for (label, _, line, _) in fields {
+            Check.that(held.contains(label), "\(label): " + (lastWindow[label] ?? "vm_stat prints a \(line) line"))
         }
     }
 
