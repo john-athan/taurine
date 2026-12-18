@@ -3,7 +3,8 @@ name: CI
 # A caller, never a container: this is tools/validate.sh, the same script
 # `oss check taurine` runs on the machine the code was written on. macos,
 # because it is a Swift app built against AppKit and no other runner can
-# compile it.
+# compile it, and the xcode-27 image, because macos-latest still has the macOS
+# 26 SDK while the apps use calls that came with macOS 27.
 
 on:
   push:
@@ -19,7 +20,7 @@ concurrency:
 
 jobs:
   validate:
-    runs-on: macos-latest
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Swift version
